@@ -1,1 +1,1 @@
-window.ROTA_SERVER = "";
+window.ROTA_SERVER = "AKfycbxscc0GGtTcUSWG8UJ6Ny5wIovA_fjAKOgVjDni9XQhQYm0tOMqlFVWJWxW-W-5n1O2iw";
