@@ -153,7 +153,7 @@ export function dutyLevel(title) {
 }
 /* ---------- تعارض المناوبات: القاعدة نفسها للفحص في الخادم ولقائمة الاختيار ---------- */
 /** خطان لهما التحويلة أو جوال المناوبة نفسه: مناوبة واحدة كُتبت تحت تخصصين */
-export const samePost = (a, b) => !!((a.ext && a.ext === b.ext) || (a.line_mobile && a.line_mobile === b.line_mobile));
+export const samePost = (a, b) => !!((a.ext && a.ext === b.ext) || (a.line_mobile && a.line_mobile === b.line_mobile) || (a.line_mobile_hidden && a.line_mobile_hidden === b.line_mobile_hidden));
 /** تغطية مشتركة مقبولة: المناوبة نفسها، أو استشاري واحد لأكثر من تخصص */
 export const sharedDuty = (a, b) => samePost(a, b) || (dutyLevel(a.title) === 4 && dutyLevel(b.title) === 4);
 export function spanOf(c, date, base) { const g = effectiveRange(c, date); if (!g) return null; const o = dayDiff(base, date) * DAY; return { s: o + g.start, e: o + g.end, raw: o + shiftRange(c, date).end }; }

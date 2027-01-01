@@ -19,6 +19,7 @@
   /* ---------- V6: مخزن مشفر على الجهاز، وقائمة انتظار دائمة ----------
      البيانات تُشفّر AES-GCM بمفتاح يولّده المتصفح ولا يمكن استخراجه، وتُمسح عند الخروج أو إلغاء الجهاز أو انتهاء الجلسة، وبعد 24 ساعة دون تأكيد من الخادم.
      تعديل الخلية يُكتب في القائمة قبل أن يظهر، ويبقى فيها حتى يؤكده الخادم. لا يُحذف تعديل لم يُحفظ إلا بقرار المستخدم أو تسجيل الخروج. */
+  const VIEW = '.2'; // إصدار قواعد العرض، كما في Code.gs: ما حُفظ على الجهاز بقواعد سابقة يُهمل ويُمسح
   const DAY = 864e5, KEEP = /^\/api\/(bootstrap|schedule\?.*|rotas(\/\d+)?|conflicts|backups)$/, BOOT = '/api/bootstrap';
   let ddb, akey = null, uid = null, booted = 0, off = false, okAt = 0, flight = 0, Q = [], last = null;
   const disk = () => ddb ||= new Promise((ok, no) => { const r = indexedDB.open('rota-guide-live-data', 1); r.onupgradeneeded = () => { for (const s of ['c', 'q', 'm']) r.result.createObjectStore(s); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); r.onblocked = () => no(new Error('blocked')); });
@@ -33,12 +34,12 @@
       let k = await io('m', 'readonly', s => s.get('key')); if (!k) { k = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); try { await io('m', 'readwrite', s => s.add(k, 'key')); } catch { k = await io('m', 'readonly', s => s.get('key')); } } akey = k;
       if (!await get('tok')) await io('c', 'readwrite', s => s.clear());
       else { const m = await io('m', 'readonly', s => s.get('at')); if (m) { top_ = Math.max(top_, m.top); sure = m.sure; okAt = m.sure; }
-        await Promise.all((await every('c')).map(async ([u, r]) => { try { const o = await unseal('c' + u, r); if (Date.now() - Math.max(o.t, o.ep === top_ ? sure : 0) < DAY && o.at <= Date.now() + 6e4) return kept.has(u) || kept.set(u, o); } catch { /* مفتاح آخر أو تلف: يُهمل */ } await io('c', 'readwrite', s => s.delete(u)); })); }
+        await Promise.all((await every('c')).map(async ([u, r]) => { try { const o = await unseal('c' + VIEW + u, r); if (Date.now() - Math.max(o.t, o.ep === top_ ? sure : 0) < DAY && o.at <= Date.now() + 6e4) return kept.has(u) || kept.set(u, o); } catch { /* مفتاح آخر أو تلف: يُهمل */ } await io('c', 'readwrite', s => s.delete(u)); })); }
       const l = []; for (const [id, r] of await every('q')) { try { const o = await unseal('q' + id, r); l.push({ ...o, id, send: 0 }); } catch { await io('q', 'readwrite', s => s.delete(id)); } } Q = [...l.sort((a, b) => a.id - b.id), ...Q];
     } catch (e) { akey = null; console.warn('disk', String(e)); }
   })();
   const stamp = () => { if (akey && Date.now() - (stamp.t || 0) > 5000) { stamp.t = Date.now(); io('m', 'readwrite', s => s.put({ top: top_, sure }, 'at')).catch(() => {}); } };
-  const store = async (u, k) => { if (!akey || !KEEP.test(u)) return; const g = gen; try { const r = await seal('c' + u, k); if (g !== gen || kept.get(u) !== k) return; await io('c', 'readwrite', s => s.put(r, u)); if (g !== gen) await io('c', 'readwrite', s => s.delete(u)); } catch { /* المخزن تحسين فقط */ } };
+  const store = async (u, k) => { if (!akey || !KEEP.test(u)) return; const g = gen; try { const r = await seal('c' + VIEW + u, k); if (g !== gen || kept.get(u) !== k) return; await io('c', 'readwrite', s => s.put(r, u)); if (g !== gen) await io('c', 'readwrite', s => s.delete(u)); } catch { /* المخزن تحسين فقط */ } };
   const drop = u => { kept.delete(u); if (akey) io('c', 'readwrite', s => s.delete(u)).catch(() => {}); };
   /** يمسح البيانات المعروضة من الذاكرة والجهاز. التعديلات غير المحفوظة تبقى مشفرة لصاحبها */
   const forget = () => { fresh.clear(); kept.clear(); flying.clear(); sure = 0; gen++; stamp.t = 0; if (akey) io('c', 'readwrite', s => s.clear()).catch(() => {}); };
@@ -150,6 +151,7 @@
     if (u === '/api/device-status') { const d = seen + Math.min(6000, EVERY * 6) - Date.now(); if (d > 0) await nap(d); seen = Date.now(); }
     const also = opt.also?.length ? ['_x', encodeURIComponent(opt.also.map(p => '/api' + p).join(','))] : null, G = m === 'GET';
     await ready;
+    if (G && opt.peek) return reply(await ask(m, u), m, u); // نظرة على الصلاحية فقط: لا تُعد قراءة للصفحة، فيبقى كشف التعارض للنموذج المفتوح على ما عُرض فيه
     if (G) {
       const f = fresh.get(u); if (f) { fresh.delete(u); if (f.ep === top_ && Date.now() - f.t < 1e4) return give(u, f.b, f.ep, f.t); }
       const k = old(u) || derive(u), on = r => give(u, r.b, r.ep, r.at), first = u === BOOT && !booted; if (u === BOOT) booted = 1; if (k && opt.local) return on(k);
@@ -174,7 +176,7 @@
   const who_ = b => /"user":(\{[^}]*\})/.exec(b)?.[1];
   /** قراءة واحدة لكل عنوان في الوقت نفسه. تعيد النص، من الذاكرة إن أكد الخادم أنه لم يتغير */
   const load = (u, also, k) => {
-    if (flying.has(u)) return flying.get(u); const g = gen, ls = also ? decodeURIComponent(also[1]).split(',') : [], can = x => x && !x.old && x.d === day(), q = []; if (can(k) && ls.every(p => { const x = kept.get(p) || derive(p); return can(x) && x.ep === k.ep; })) q.push('_e', k.ep + ''); if (also) q.push(...also);
+    if (flying.has(u)) return flying.get(u); const g = gen, ls = also ? decodeURIComponent(also[1]).split(',') : [], can = x => x && !x.old && x.d === day(), q = []; if (can(k) && ls.every(p => { const x = kept.get(p) || derive(p); return can(x) && x.ep === k.ep; })) q.push('_e', k.ep + VIEW); if (also) q.push(...also);
     const p = (async () => {
       let o = await ask('GET', u, null, q); if (o.same) { k.t = Date.now(); return { o, b: k.b, ep: k.ep, at: k.at }; }
       if (o.e || o.st !== 200 || o.b64) return { o, b: null }; let ch; if (g === gen) { const w = u === BOOT && kept.get(u); if (w && who_(w.b) !== who_(o.b)) forget(); /* تغيرت صلاحيات الحساب: لا يبقى ما عُرض بالصلاحية السابقة */ keep(u, o.b, o.ep); ch = take(o); for (const x of ch) emit('rota-fresh', x); } return { o, b: o.b, ep: o.ep, at: Date.now() };
