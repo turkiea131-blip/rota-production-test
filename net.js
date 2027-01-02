@@ -3,13 +3,15 @@
 (() => {
   if (top !== self) { document.documentElement.hidden = true; throw new Error('frame'); }
   const real = window.fetch.bind(window), URL_ = 'https://script.google.com/macros/s/' + window.ROTA_SERVER + '/exec', enc = new TextEncoder(); let skew = 0, seen = 0, top_ = 0; /* أحدث رقم حفظ رآه الجهاز: لا تُقبل قراءة أقدم منه */ const base = new Map(); // رقم نسخة آخر عرض لكل صفحة، لكشف تعارض الحفظ
-  const shown = p => { let q = p.split('?')[0], n = null; while (q.length > 4) { if (base.has(q)) { n = base.get(q); break; } q = q.replace(/\/[^/]*$/, ''); } return n ?? base.get('/api/bootstrap') ?? 0; };
+  const shown = (p, at) => { const b = at || base; let q = p.split('?')[0], n = null; while (q.length > 4) { if (b.has(q)) { n = b.get(q); break; } q = q.replace(/\/[^/]*$/, ''); } return n ?? b.get('/api/bootstrap') ?? 0; };
   /* ---------- ما عُرض من قبل ----------
      fresh: قراءات وصلت مع رد الحفظ، تُستهلك مرة. kept: آخر رد لكل صفحة ورقم حفظه، وله نسخة مشفرة على الجهاز */
   const fresh = new Map(), kept = new Map(), flying = new Map(); let sure = 0, gen = 0;
   const day = () => new Date(Date.now() + skew + 108e5).toISOString().slice(0, 10), keep = (u, b, ep) => { if (kept.size > 40) drop([...kept].filter(([x]) => x !== BOOT).sort((a, b) => a[1].t - b[1].t)[0][0]); if (ep < top_) return; const k = { b, ep, t: Date.now(), at: Date.now(), d: day() }; kept.set(u, k); store(u, k); };
   /* رقم النسخة يتقدم عند تسليم البيانات للشاشة لا عند وصولها: قراءة في الخلفية لا تخفي تعارضًا عن نافذة تعديل مفتوحة. وساعة الخادم في bootstrap تُقدَّم بقدر عمر الرد */
   const given = new Map(), give = (u, b, ep, at) => { base.set(u.split('?')[0], ep); given.set(u, b); if (u === BOOT) { const x = /"user":\{"id":(\d+)/.exec(b); if (x && uid !== +x[1]) { uid = +x[1]; tell(); if (waits().length) soon(1500); } } return json(200, u === BOOT && at ? b.replace(/"now":(\d{13})/, (_, n) => '"now":' + (+n + Date.now() - at)) : overlay(u, b)); };
+  /** تجهيز مسبق لا يُرسم: لا يُحسب عرضًا، فلا يتقدم رقم النسخة. وإن خالف ما على الشاشة يُبلَّغ التطبيق ليرسمه */
+  const hush = (u, b) => { if (given.has(u) && plain(u, given.get(u)) !== plain(u, b)) emit('rota-fresh', u); return json(200, overlay(u, b)); };
   const old = u => { const k = kept.get(u); if (k && Date.now() - Math.max(k.t, k.ep === top_ ? sure : 0) < DAY) return k; if (k) drop(u); }, plus = (p, k, v) => p + (p.includes('?') ? '&' : '?') + k + '=' + v;
   const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
   /* ---------- مفتاح الجهاز ورمز الجلسة ---------- */
@@ -101,6 +103,8 @@
       for (const u of l) if (!late.includes(u) && kept.get(u).ep === top_ && given.has(u) && given.get(u) !== kept.get(u).b) emit('rota-fresh', u); return late.length > 0;
     },
     /** يعيد: 1 دخل القائمة، 0 لا تغيير، null لا مخزن دائم فيُستخدم الحفظ المباشر */
+    /** أرقام النسخ المعروضة الآن، تحفظها نافذة التعديل لحظة فتحها وترسلها مع الحفظ */
+    view: () => new Map(base),
     async cell(rota, c, text) {
       await ready; if (!akey || uid == null) return null; const at = x => x.rota === rota && x.column_id === c.column_id && x.date === c.date;
       for (const x of mine(rota).filter(x => x.bad && at(x))) await delQ(x); const p = waits(rota).filter(x => at(x) && !x.send).at(-1), cur = waits(rota).filter(at).at(-1); if (!p && same(c.was, c.doctor_ids)) return 0;
@@ -124,8 +128,8 @@
   /** حفظ انقطع رده: قد يكون الخادم نفّذه. إعادة الطلب نفسه تحمل الرقم نفسه، فلا ينفذه الخادم مرتين */
   const unsure = new Map();
   const nap = ms => new Promise(r => setTimeout(r, ms));
-  async function ask(m, p, b, x) {
-    let to = p; for (let i = 0; x && i < x.length; i += 2) if (to.length + x[i + 1].length < 1900) to = plus(to, x[i], x[i + 1]); let o, k, err; const s = shown(p), W = m !== 'GET', id = W && [m, p, b].join('\n'), old = W && unsure.get(id), n = W && (old && Date.now() - old.t < 6e5 ? old.n : nonce()); let again = W && old?.n === n; const signed = W && !!await get('dev');
+  async function ask(m, p, b, x, at) {
+    let to = p; for (let i = 0; x && i < x.length; i += 2) if (to.length + x[i + 1].length < 1900) to = plus(to, x[i], x[i + 1]); let o, k, err; const s = shown(p, at), W = m !== 'GET', id = W && [m, p, b].join('\n'), old = W && unsure.get(id), n = W && (old && Date.now() - old.t < 6e5 ? old.n : nonce()); let again = W && old?.n === n; const signed = W && !!await get('dev');
     // يعاد الإرسال فقط حين لم يُنفذ شيء: قراءة تعذرت، أو خادم مشغول، أو ساعة جهاز غير مضبوطة. الحفظ الذي انقطع رده يُعاد برقمه نفسه، فينفَّذ مرة واحدة
     for (let i = 0; i < 4; i++) {
       try { flight++; tell(); ({ o, k } = await send(m, to, b, W ? (i ? 25000 : 45000) : 30000, s, n).finally(() => { flight--; tell(); })); err = null; off = false; } catch (e) { err = e; off = true; if (W) { again = true; if (signed) unsure.set(id, { n, t: old?.n === n ? old.t : Date.now() }); } if ((W && !signed) || i > (W ? 0 : 1) || !navigator.onLine) break; await nap(700 * (i + 1)); continue; }
@@ -153,8 +157,8 @@
     await ready;
     if (G && opt.peek) return reply(await ask(m, u), m, u); // نظرة على الصلاحية فقط: لا تُعد قراءة للصفحة، فيبقى كشف التعارض للنموذج المفتوح على ما عُرض فيه
     if (G) {
-      const f = fresh.get(u); if (f) { fresh.delete(u); if (f.ep === top_ && Date.now() - f.t < 1e4) return give(u, f.b, f.ep, f.t); }
-      const k = old(u) || derive(u), on = r => give(u, r.b, r.ep, r.at), first = u === BOOT && !booted; if (u === BOOT) booted = 1; if (k && opt.local) return on(k);
+      const pass = opt.quiet ? hush : give, f = fresh.get(u); if (f) { fresh.delete(u); if (f.ep === top_ && Date.now() - f.t < 1e4) return pass(u, f.b, f.ep, f.t); }
+      const k = old(u) || derive(u), on = r => pass(u, r.b, r.ep, r.at), first = u === BOOT && !booted; if (u === BOOT) booted = 1; if (k && opt.local) return on(k);
       // ما عُرض من قبل يظهر فورًا، ثم يُسأل الخادم هل تغير. لا يُسأل إن أكد الرقم نفسه قبل ثوانٍ
       const known = k && !k.old && k.ep === top_ && k.d === day(); if (k && (opt.swr || first)) { if (!known || Date.now() - sure > 8000) again(u, also, k); return on(k); }
       if (known && Date.now() - sure < 3000) return on(k);
@@ -162,7 +166,7 @@
     }
     // عملية على جدول له تعديلات في الانتظار: تُحفظ التعديلات أولًا، فلا يُعتمد أو يُغيّر جدول ناقص
     const rt = /^\/api\/rotas\/(\d+)/.exec(u)?.[1], src = /"clone_id":(\d+)/.exec(typeof b === 'string' ? b : '')?.[1] || rt; if (src && waits(src).length) { if (!await flush(src)) return json(409, { error: 'لهذا الجدول تعديلات لم تُحفظ على الخادم بعد. انتظر اكتمال المزامنة ثم أعد المحاولة' }); }
-    let o; try { o = await ask(m, u, b, also); } catch (e) { doubt(); if (e.unsure) return json(503, { error: 'لم يصل تأكيد الحفظ. تحقق من الشبكة ثم اضغط مرة أخرى دون تغيير البيانات، ولن يُسجَّل مرتين', offline: true }); throw e; }
+    let o; try { o = await ask(m, u, b, also, opt.at); } catch (e) { doubt(); if (e.unsure) return json(503, { error: 'لم يصل تأكيد الحفظ. تحقق من الشبكة ثم اضغط مرة أخرى دون تغيير البيانات، ولن يُسجَّل مرتين', offline: true }); throw e; }
     if (u === '/api/logout' && o.st === 200) await window.ROTA_LF.clear(); else if (u !== '/api/device-status' || o.st !== 200 || 'tok' in o) forget(); take(o); if (o.st === 200 && !/log|device|claim|password/.test(u)) emit('rota-warm'); return reply(o, m, u);
   };
   const plain = (u, b) => u === BOOT ? b.replace(/"now":\d+/, '') : b;
@@ -170,7 +174,8 @@
   const take = o => { const l = []; for (const [p, b] of o.x || []) { const was = kept.get(p) || derive(p); fresh.set(p, { b, ep: o.ep, t: Date.now() }); keep(p, b, o.ep); if (was && plain(p, was.b) !== plain(p, b)) l.push(p); } return l; };
   /** سؤال في الخلفية عن صفحة معروضة، ثم إبلاغ التطبيق بما تغير */
   const again = (u, also, k) => {
-    if (flying.has(u) && !also) return; const p = k.src || u, w = kept.get(p); // قراءة في الطريق تحمل الصفحة نفسها، وهي تبلغ بما تغير
+    // قراءة في الطريق تحمل الصفحة نفسها. قد يكون طالبها رسمًا أُهمل بعد أن حل هذا محله، فيُبلَّغ التطبيق هنا أيضًا إن خالفت ما عُرض
+    if (flying.has(u) && !also) return void flying.get(u).then(r => { if (r.b != null && plain(u, r.b) !== plain(u, k.b)) emit('rota-fresh', u); }).catch(() => {}); const p = k.src || u, w = kept.get(p);
     load(p, also, w).then(r => { if (r.b != null) { if (w && plain(p, r.b) !== plain(p, w.b)) emit('rota-fresh', u); } else if (r.o.st === 401) emit('rota-fresh', BOOT); else if (r.o.st >= 400 && r.o.st < 500) { drop(p); emit('rota-fresh', u); } }).catch(() => {});
   };
   const who_ = b => /"user":(\{[^}]*\})/.exec(b)?.[1];
@@ -186,7 +191,7 @@
     return p;
   };
   const reply = (o, m, u) => {
-    if (o.e) { const [st, t] = MSG[o.e] || (m !== 'GET' && /^drive/.test(o.e) ? [503, 'تعذر الحفظ على الخادم الآن، ولم يُسجَّل أي تغيير. حاول بعد قليل'] : [500, 'حدث خطأ في الخادم']); return json(st, { error: t, stale: o.e === 'conflict' || o.e === 'arrived' }); }
+    if (o.e) { const [st, t] = MSG[o.e] || (m !== 'GET' && /^drive/.test(o.e) ? [503, 'تعذر الحفظ على الخادم الآن، ولم يُسجَّل أي تغيير. حاول بعد قليل'] : [500, 'حدث خطأ في الخادم']); return json(st, { error: t, stale: o.e === 'conflict' ? 1 : o.e === 'arrived' ? 2 : false }); }
     if (o.b64) return new Response(Uint8Array.from(atob(o.b64), c => c.charCodeAt(0)), { headers: { 'Content-Type': o.type, 'X-Name': o.name || '' } });
     return json(o.st, o.b);
   };
